@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Apps Console</title><link rel="stylesheet" href="/admin/style.css">
+  <script src="/admin/admin.js" defer></script>
+</head>
+<body>
+  <header><div><span class="eyebrow">APPLICATION MANAGEMENT</span><h1>Apps Console</h1></div><button id="logout" class="secondary" hidden>Sign out</button></header>
+  <main>
+    <p id="notice" role="status" aria-live="polite"></p>
+    <section id="login-panel" class="panel narrow" hidden>
+      <h2>Welcome back</h2><p>Sign in to manage your applications.</p>
+      <form id="login-form"><label>Username<input name="username" autocomplete="username" maxlength="120" required></label>
+        <label>Password<input name="password" type="password" autocomplete="current-password" maxlength="1024" required></label>
+        <button>Sign in</button></form>
+    </section>
+    <section id="apps-panel" hidden>
+      <div class="section-heading"><div><h2>Your applications</h2><p>Manage the current version and download link for each app.</p></div><button id="new-app">Register app</button></div>
+      <div id="apps" class="grid"></div><p id="empty" class="panel" hidden>No applications yet. Register your first app to get started.</p>
+    </section>
+    <dialog id="app-dialog"><form id="app-form"><h2>Register application</h2>
+      <label>Application name<input name="name" maxlength="120" required></label>
+      <label>Identifier<input name="slug" maxlength="80" pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="galleryseek" required></label>
+      <p class="hint">Use lowercase letters, numbers and hyphens. This identifier is used in API URLs.</p>
+      <div class="actions"><button type="button" data-close="app-dialog" class="secondary">Cancel</button><button>Register app</button></div>
+    </form></dialog>
+    <dialog id="version-dialog"><form id="version-form"><h2>Register new version</h2><p id="version-app"></p>
+      <label>Version<input name="version" maxlength="80" placeholder="1.0.2" required></label>
+      <label>Download link<input name="url" type="url" maxlength="4096" placeholder="https://files.example/app.apk" required></label>
+      <p class="hint">Saving replaces the current version and link.</p>
+      <div class="actions"><button type="button" data-close="version-dialog" class="secondary">Cancel</button><button>Save version</button></div>
+    </form></dialog>
+  </main><footer>One current version. One download link.</footer>
+</body></html>
