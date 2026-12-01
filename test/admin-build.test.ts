@@ -15,6 +15,11 @@ test('Pages admin build embeds only public API config with repository-relative a
     const html = await readFile(join(output, 'index.html'), 'utf8');
     assert.match(html, /src="\.\/config\.js"/);
     assert.match(html, /href="\.\/style\.css"/);
+    assert.match(html, /rel="icon"[^>]*href="\.\/logo\.svg"/);
+    assert.match(html, /<img[^>]*src="\.\/logo\.svg"[^>]*class="brand-logo"/);
+    const logo = await readFile(join(output, "logo.svg"), "utf8");
+    assert.match(logo, /<svg[^>]*viewBox="0 0 64 64"/);
+    assert.doesNotMatch(logo, /<script|(?:href|src)="https?:/);
     assert.match(html, /connect-src https:\/\/api\.example\.com/);
     assert.doesNotMatch(html, /\/admin\/(?:admin\.js|style\.css)/);
     const config = await readFile(join(output, 'config.js'), 'utf8');

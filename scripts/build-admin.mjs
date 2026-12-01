@@ -18,7 +18,7 @@ await mkdir(output, { recursive: true });
 const csp = `default-src 'self'; script-src 'self'; style-src 'self'; connect-src ${apiBaseUrl}; object-src 'none'; base-uri 'none'; form-action 'none'`;
 const html = (await readFile(new URL('index.html', source), 'utf8')).replace('__ADMIN_CSP__', csp);
 await writeFile(resolve(output, 'index.html'), html);
-for (const asset of ['admin.js', 'style.css']) await cp(new URL(asset, source), resolve(output, asset));
+for (const asset of ['admin.js', 'style.css', 'logo.svg']) await cp(new URL(asset, source), resolve(output, asset));
 await writeFile(resolve(output, 'config.js'), `window.APP_CONFIG = Object.freeze(${JSON.stringify({ apiBaseUrl })});\n`);
 await writeFile(resolve(output, '.nojekyll'), '');
 // Never include server configuration or a stale custom-domain file in the Pages artifact.

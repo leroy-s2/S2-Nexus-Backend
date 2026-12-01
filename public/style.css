@@ -3,6 +3,8 @@
 body { margin: 0; }
 header, main, footer { max-width: 1080px; margin: auto; padding: 28px; }
 header { display: flex; justify-content: space-between; align-items: center; padding-top: 44px; }
+.brand { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.brand-logo { display: block; flex: 0 0 44px; border-radius: 13px; }
 h1, h2, h3, p { margin-top: 0; }
 h1 { margin-bottom: 0; font-size: 30px; letter-spacing: -1px; }
 h2 { margin-bottom: 8px; font-size: 23px; }
@@ -32,4 +34,4 @@ dialog::backdrop { background: #101c34aa; }
 #notice { min-height: 24px; color: #20623e; }
 #notice.error { color: #b02b3a; }
 [hidden] { display: none !important; }
-@media (max-width: 560px) { header, main, footer { padding: 20px; } .section-heading { align-items: flex-start; flex-direction: column; } }
+@media (max-width: 560px) { header, main, footer { padding: 20px; } .section-heading { align-items: flex-start; flex-direction: column; } .brand { gap: 10px; } .brand .eyebrow { font-size: 9px; letter-spacing: 1px; } .brand h1 { font-size: 25px; } }
