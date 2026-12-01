@@ -20,14 +20,14 @@ class MemoryRepository implements AppRepository {
     this.rows.set(slug, next); return next;
   }
 }
-const origin = 'http://localhost:3000';
+const origin = 'https://owner.github.io';
 const salt = 'test-salt-for-api-tests';
 const password = 'correct-test-password';
 const passwordHash = `scrypt$${salt}$${scryptSync(password, salt, 64).toString('hex')}`;
 async function setup(production = false) {
   const repository = new MemoryRepository();
   const app = await buildApp({ repository, config: {
-    publicOrigin: origin, adminUsername: 'admin', adminPasswordHash: passwordHash,
+    publicOrigin: 'https://api.example.com', adminOrigin: origin, adminUsername: 'admin', adminPasswordHash: passwordHash,
     production, allowedOrigins: ['https://website.example'],
   } });
   return { app, repository };
@@ -36,8 +36,9 @@ async function login(app: Awaited<ReturnType<typeof buildApp>>) {
   const response = await app.inject({ method: 'POST', url: '/admin/api/login',
     headers: { origin }, payload: { username: 'admin', password } });
   assert.equal(response.statusCode, 200, response.body);
-  return { cookie: response.headers['set-cookie']!.toString().split(';')[0],
-    'x-csrf-token': response.json().csrfToken, origin };
+  assert.equal(response.headers['set-cookie'], undefined);
+  assert.match(response.json().token, /^[a-f0-9]{64}$/);
+  return { authorization: `Bearer ${response.json().token}`, origin };
 }
 
 test('public contracts hide metadata and replace the current pair without history', async t => {
@@ -60,19 +61,19 @@ test('public contracts hide metadata and replace the current pair without histor
   assert.equal((await app.inject('/api/v1/apps/galleryseek/download?version=1.0.0')).statusCode, 409);
 });
 
-test('administrator registration requires session, CSRF and matching origin', async t => {
+test('administrator registration requires Bearer session and matching Pages origin', async t => {
   const { app } = await setup(); t.after(() => app.close());
   const request = { method: 'POST' as const, url: '/admin/api/apps', payload: { name: 'Demo', slug: 'demo' } };
   assert.equal((await app.inject(request)).statusCode, 401);
   const headers = await login(app);
-  assert.equal((await app.inject({ ...request, headers: { cookie: headers.cookie, origin } })).statusCode, 403);
+  assert.equal((await app.inject({ ...request, headers: { cookie: 'session=not-a-bearer-token', origin } })).statusCode, 401);
   assert.equal((await app.inject({ ...request, headers: { ...headers, origin: 'https://attacker.example' } })).statusCode, 403);
   assert.equal((await app.inject({ ...request, headers })).statusCode, 201);
   assert.equal((await app.inject({ ...request, headers })).statusCode, 409);
   const list = await app.inject({ url: '/admin/api/apps', headers });
   assert.equal(list.json().apps.length, 1);
   const session = await app.inject({ url: '/admin/api/session', headers });
-  assert.equal(session.json().csrfToken, headers['x-csrf-token']);
+  assert.deepEqual(session.json(), { authenticated: true });
   assert.equal((await app.inject({ method: 'POST', url: '/admin/api/logout', headers })).statusCode, 204);
   assert.equal((await app.inject({ url: '/admin/api/apps', headers })).statusCode, 401);
 });
@@ -107,23 +108,28 @@ test('public CORS permits configured websites without administrator credentials'
   assert.equal(admin.headers['access-control-allow-origin'], undefined);
 });
 
-test('administrator shell and assets load with restrictive browser headers', async t => {
+test('API does not serve the static administrator and supports exact-origin preflight', async t => {
   const { app } = await setup(); t.after(() => app.close());
-  const shell = await app.inject('/admin/');
-  assert.equal(shell.statusCode, 200);
-  assert.match(shell.body, /Apps Console/);
-  assert.match(shell.headers['content-security-policy']!, /default-src 'self'/);
-  assert.equal((await app.inject('/admin/admin.js')).statusCode, 200);
+  for (const path of ['/', '/admin', '/admin/', '/admin/admin.js']) {
+    assert.equal((await app.inject(path)).statusCode, 404, path);
+  }
+  const preflight = await app.inject({ method: 'OPTIONS', url: '/admin/api/apps/demo/version', headers: {
+    origin, 'access-control-request-method': 'PUT', 'access-control-request-headers': 'authorization,content-type',
+  } });
+  assert.equal(preflight.statusCode, 204);
+  assert.equal(preflight.headers['access-control-allow-origin'], origin);
+  assert.match(preflight.headers['access-control-allow-methods']!, /PUT/);
+  assert.match(preflight.headers['access-control-allow-headers']!, /Authorization/i);
+  assert.equal(preflight.headers['access-control-allow-credentials'], undefined);
+  for (const headers of [
+    { origin: 'https://attacker.example', 'access-control-request-method': 'PUT' },
+    { origin, 'access-control-request-method': 'DELETE' },
+    { origin, 'access-control-request-method': 'PUT', 'access-control-request-headers': 'x-unapproved' },
+  ]) assert.equal((await app.inject({ method: 'OPTIONS', url: '/admin/api/apps', headers })).statusCode, 403);
 });
 
-
-test('production cookies are secure and HTTP download links are rejected', async t => {
+test('production uses no cookies and rejects HTTP downloads', async t => {
   const { app, repository } = await setup(true); t.after(() => app.close());
-  const response = await app.inject({ method: 'POST', url: '/admin/api/login', headers: { origin },
-    payload: { username: 'admin', password } });
-  assert.match(response.headers['set-cookie']!.toString(), /HttpOnly/);
-  assert.match(response.headers['set-cookie']!.toString(), /Secure/);
-  assert.match(response.headers['set-cookie']!.toString(), /SameSite=Strict/);
   const headers = await login(app);
   await repository.create('demo', 'Demo');
   assert.equal((await app.inject({ method: 'PUT', url: '/admin/api/apps/demo/version', headers,

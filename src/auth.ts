@@ -2,7 +2,7 @@ import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 const derive = promisify(scrypt);
 const lifetime = 8 * 60 * 60 * 1000;
-interface Session { csrfToken: string; expires: number }
+interface Session { expires: number }
 export class AdminAuth {
   private sessions = new Map<string, Session>();
   constructor(private username: string, private passwordHash: string) {}
@@ -17,7 +17,7 @@ export class AdminAuth {
     for (const [id, session] of this.sessions) if (session.expires <= now) this.sessions.delete(id);
     if (this.sessions.size >= 100) this.sessions.delete(this.sessions.keys().next().value!);
     const id = randomBytes(32).toString('hex');
-    const session = { csrfToken: randomBytes(32).toString('hex'), expires: now + lifetime };
+    const session = { expires: now + lifetime };
     this.sessions.set(id, session);
     return { id, ...session };
   }

@@ -1,33 +1,55 @@
-# Current app versions API
+# Current app versions API and static administrator
 
-A small Node.js/PostgreSQL service that stores one current version and download URL per app. The same process serves the administrator console. Publishing replaces the current pair; it does not keep release history or send push messages.
+The VM runs only the Node.js/PostgreSQL API. The administrator is a static site published separately from this repository to GitHub Pages. Each app stores one current version and download URL; publishing replaces both without release history or push delivery.
 
 ## Run locally
 
 Requirements: Node.js 22+, npm and PostgreSQL 16+.
 
-1. Install dependencies: `npm ci`.
-2. Create a dedicated PostgreSQL user and database. Keep its password outside source control.
-3. Copy `.env.example` to `.env`. Set `DATABASE_URL`, `ADMIN_USERNAME` and the generated password hash.
-4. Run `npm run password`. Type a password of at least 12 characters; input is hidden. Copy only the resulting `scrypt$...` line into `ADMIN_PASSWORD_HASH` in `.env`, inside single quotes.
-5. Run `npm run migrate`, then `npm run build` and `npm start`.
-6. Open `http://localhost:3000/admin/` and sign in.
+1. Run `npm ci` and create a dedicated PostgreSQL database/user.
+2. Copy `.env.example` to `.env`; set `DATABASE_URL` and `ADMIN_USERNAME`.
+3. Run `npm run password`. Enter at least 12 characters; input is hidden. Copy the resulting `scrypt$...` hash into `ADMIN_PASSWORD_HASH` in `.env`, inside single quotes.
+4. Run `npm run migrate`, `npm run build`, then `npm start` for the API at `http://localhost:3000`.
+5. In another terminal, run `npm run build:admin` and `npm run preview:admin`.
+6. Open `http://localhost:5174` and sign in. `ADMIN_ORIGIN` defaults to that exact origin in development.
 
-For development, use `npm run dev` instead of building. Database migration is explicit and idempotent; the service refuses to start against a missing table.
+The API no longer serves `/admin/` or static assets. For a different local API address, set `API_BASE_URL` when running `npm run build:admin`. Rebuild the static site when the address changes. The preview server binds to loopback and serves generated files only.
 
-## Admin workflow
+## Publish administrator to GitHub Pages
 
-Register an application with a display name and an identifier such as `galleryseek`. The identifier is stable and used by websites and installed apps.
+In `.github/workflows/release.yaml`, fill the single public API destination:
 
-Select **Register new version**, enter **Version** and **Download link**, and save. Both fields replace the current values in one database operation. A new app has no public version until this step is completed.
+```yaml
+env:
+  dominio: 'https://api.your-domain.com'
+```
 
-Use a direct downloadable file URL. The backend neither hosts files nor retrieves or validates the remote file. Preview pages, expired links and links requiring authentication may not download directly.
+This is the backend API origin: include HTTPS, without a trailing slash or path. It is not the Pages website domain. Empty/invalid values fail the workflow before publishing. No actual production domain has been supplied in this repository.
 
-Sessions expire after eight hours and disappear when the process restarts. Signing out revokes the current session. Admin routes require same-origin requests; writes also require the session's CSRF token. Login attempts are limited to ten per minute per connection IP. Behind the example reverse proxy, this limit is shared because forwarded client IPs are deliberately not trusted.
+In the repository Settings → Pages, select **GitHub Actions** as the source. The workflow runs on pushes to `main` or manually. It publishes only `dist-admin`, with repository-relative assets, generated public API configuration and `.nojekyll`. It does not publish `.env`, server files, database settings or credentials. No `CNAME` is created.
 
-## Public API
+On the API server, configure:
 
-Replace the hostname below with your own domain. Public reads need no account or API key.
+```dotenv
+NODE_ENV=production
+PUBLIC_ORIGIN=https://api.your-domain.com
+ADMIN_ORIGIN=https://YOUR-USER.github.io
+ALLOWED_ORIGINS=https://YOUR-USER.github.io
+```
+
+`ADMIN_ORIGIN` is the administrator website's scheme and host, without `/repository/`. `ALLOWED_ORIGINS` lists exact public catalog origins, comma-separated. Replace these examples with your actual Pages/custom origins. Both frontends may share one origin. Restart the API after changing its private environment configuration.
+
+Changing `dominio` requires rebuilding/redeploying the static administrator. Configure the same API origin in the catalog repository's `release.yaml`. GitHub Actions has not been run or deployed by this local change.
+
+## Administrator workflow and authentication
+
+Register an app with its display name and stable identifier, then choose **Register new version** and enter only version and download link. A newly registered app has no public version until published. Use a direct file URL; the backend neither hosts nor fetches files, and preview/authentication links may not download directly.
+
+Login returns an opaque eight-hour Bearer session token. The static administrator holds it only in JavaScript memory and sends it with `Authorization: Bearer ...`; it never stores it in a URL, localStorage, sessionStorage or cookies. Refreshing/closing the page signs you out. Logout revokes the token; restarting the API invalidates all sessions. This works across Pages/API domains without third-party cookies.
+
+Administrator CORS and requests accept only `ADMIN_ORIGIN`; preflight permits the required methods/headers. Public reads use `ALLOWED_ORIGINS` without credentials. Passwords/hashes remain server-only, never in `dominio` or Pages configuration. Login attempts are limited to ten per minute per connection IP; the sample reverse proxy does not trust forwarded client IPs.
+
+## Public API for installed apps and catalog
 
 ```http
 GET /api/v1/apps/galleryseek/version
@@ -45,42 +67,21 @@ GET /api/v1/apps/galleryseek/download?version=1.0.2
 { "version": "1.0.2", "url": "https://files.example/galleryseek.apk" }
 ```
 
-| Response | Meaning |
+Both endpoints remain public. The optional version query prevents requesting a link for a different version after a concurrent administrator update.
+
+| Status | Meaning |
 | --- | --- |
 | 200 | Current version or download pair |
-| 400 | Invalid identifier or query |
-| 404 | Unknown app or no current version registered |
-| 409 | The requested download version changed; check the version again |
-| 500 | Database or service failure; retry later |
+| 400 | Invalid request |
+| 404 | Unknown app or no current version |
+| 409 | Requested version changed; check again |
+| 500 | Service/database failure; retry later |
 
-The download endpoint also works without `?version`. Providing it prevents a client from presenting a link for a different version if the administrator updates the app between requests. API responses use `Cache-Control: no-store`.
+Responses use `Cache-Control: no-store`. `/health` reports process liveness, without querying PostgreSQL. Native apps compare the received version with their installed version on launch, at a bounded active interval, or on manual check; obtain the link only if different and show a local notification. Remember the notified version to avoid repeated alerts. Native permissions/browser opening are implemented in each Android project, separately.
 
-`GET /health` reports process liveness; it does not query PostgreSQL.
+## Deploy the API on a small VM
 
-## Connect installed apps and the website
-
-Each native app configures the API base URL, its stable app identifier and its installed version string. Compare version strings exactly, as requested; any difference is an update signal, including a rollback or spelling change.
-
-On launch, on a manual check, or at a bounded interval while the app is open:
-
-1. Request the version endpoint. On network errors, keep the app usable and retry later.
-2. If the version differs, request the download endpoint with that version.
-3. On 409, restart the check. On success, show a local notification with the returned URL as the click target.
-4. Remember the last notified version to avoid repeated automatic notifications. Opening the notification should launch the browser. Download/install behavior depends on the external host and Android settings.
-
-Native notification permissions and handling must be implemented in each Android project. No Android project is included here, and this backend does not send background notifications.
-
-The website can use these same endpoints for version/link only. Add its exact origin to `ALLOWED_ORIGINS`; credentials are never included in public CORS responses. Descriptions, technical details, screenshots and other editorial content stay local. No changes to the existing website are included in this standalone backend.
-
-## Deploy on a small VM
-
-Set `NODE_ENV=production`, `PUBLIC_ORIGIN=https://your-domain.example`, `HOST=127.0.0.1`, and the allowed website origins. Production rejects HTTP download links and requires HTTPS for the public origin. Cookies are HttpOnly, SameSite=Strict and Secure in production.
-
-Run PostgreSQL on the VM with a dedicated minimally privileged database user. The application pool is capped at three connections. Tune PostgreSQL's total memory/connections for the other services on your 1 GB VM; capacity has not been load-tested.
-
-Run `npm ci`, migrate and build before starting. Put an HTTPS reverse proxy in front of `127.0.0.1:3000`. The `deploy/` examples show Caddy and systemd configuration; replace their placeholders and install them yourself. Neither script deploys or connects to a remote server.
-
-Keep `.env` readable only by the service user. When changing credentials, restart the service to invalidate existing admin sessions. Back up PostgreSQL before operational changes: there is no built-in version history or rollback catalog.
+Configure `.env`, migrate and build, then run Node behind an HTTPS reverse proxy; examples are in `deploy/`. Use a dedicated PostgreSQL user, keep `.env` readable only by the service user, and back up PostgreSQL. Pool size is capped at three connections. VM capacity has not been load-tested. No remote deployment is performed by these files.
 
 ## Checks
 
@@ -88,12 +89,9 @@ Keep `.env` readable only by the service user. When changing credentials, restar
 npm test
 npm run typecheck
 npm run build
+npm run build:admin
 ```
 
-Without `TEST_DATABASE_URL`, the PostgreSQL integration test is explicitly skipped. To run every test, point it at a dedicated disposable local database:
+Production static build: `dominio=https://api.your-domain.com npm run build:pages`.
 
-```sh
-TEST_DATABASE_URL=postgresql://test_user@127.0.0.1:5432/apps_test npm test
-```
-
-The integration test creates a unique schema, verifies replacement, concurrent atomic updates, reconnect persistence and real HTTP authentication/public reads, then drops its schema. It never drops the database.
+Set `TEST_DATABASE_URL` to a dedicated disposable local database to include the PostgreSQL/real-HTTP integration test. The test creates and drops its own schema only, verifies current-record replacement/reconnect persistence and cross-origin Bearer administration. Without that variable it is explicitly skipped.

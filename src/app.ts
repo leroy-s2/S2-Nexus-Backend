@@ -1,8 +1,5 @@
 import Fastify, { type FastifyError } from 'fastify';
-import cookie from '@fastify/cookie';
-import staticFiles from '@fastify/static';
 import rateLimit from '@fastify/rate-limit';
-import { fileURLToPath } from 'node:url';
 import { AdminAuth } from './auth.js';
 import type { AppConfig } from './config.js';
 import type { AppRepository } from './repository.js';
@@ -20,27 +17,42 @@ export async function buildApp({ repository, config, logger = false }: {
   const app = Fastify({ logger: logger ? { redact: ['req.headers.cookie', 'req.headers.authorization'] } : false,
     bodyLimit: 16 * 1024, trustProxy: false });
   const auth = new AdminAuth(config.adminUsername, config.adminPasswordHash);
-  const cookieOptions = { path: '/admin', httpOnly: true, sameSite: 'strict' as const,
-    secure: config.production, maxAge: 8 * 60 * 60 };
-  await app.register(cookie);
   await app.register(rateLimit, { global: false, max: 10, timeWindow: '1 minute' });
+  const bearerToken = (header: string | undefined) => /^Bearer ([a-f0-9]{64})$/.exec(header ?? '')?.[1];
   app.addHook('onRequest', async (request, reply) => {
     reply.header('X-Content-Type-Options', 'nosniff').header('Referrer-Policy', 'no-referrer')
-      .header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
-    if (request.url.startsWith('/api/') || request.url.startsWith('/admin/api/')) reply.header('Cache-Control', 'no-store');
-    if (request.url.startsWith('/api/') && typeof request.headers.origin === 'string'
-      && config.allowedOrigins.includes(request.headers.origin)) {
-      reply.header('Access-Control-Allow-Origin', request.headers.origin).header('Vary', 'Origin');
+      .header('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+    const adminRequest = request.url.startsWith('/admin/api/');
+    if (request.url.startsWith('/api/') || adminRequest) {
+      reply.header('Cache-Control', 'no-store').header('Vary', 'Origin');
     }
-    if (request.url.startsWith('/admin/api/') && request.url !== '/admin/api/login') {
-      const session = auth.get(request.cookies.session);
-      if (!session) return reply.code(401).send({ error: 'Authentication required' });
-      if (request.method !== 'GET' && (request.headers.origin !== config.publicOrigin
-        || request.headers['x-csrf-token'] !== session.csrfToken)) {
+    const origin = request.headers.origin;
+    if (request.url.startsWith('/api/') && typeof origin === 'string' && config.allowedOrigins.includes(origin)) {
+      reply.header('Access-Control-Allow-Origin', origin);
+    }
+    if (!adminRequest) return;
+    if (origin === config.adminOrigin) reply.header('Access-Control-Allow-Origin', origin);
+    if (request.method === 'OPTIONS') {
+      const method = request.headers['access-control-request-method'];
+      const headers = String(request.headers['access-control-request-headers'] ?? '')
+        .split(',').map(value => value.trim().toLowerCase()).filter(Boolean);
+      if (origin !== config.adminOrigin || typeof method !== 'string' || !['GET', 'POST', 'PUT'].includes(method)
+        || headers.some(header => !['authorization', 'content-type'].includes(header))) {
         return reply.code(403).send({ error: 'Request not allowed' });
       }
+      return reply.header('Access-Control-Allow-Methods', 'GET, POST, PUT')
+        .header('Access-Control-Allow-Headers', 'Authorization, Content-Type').code(204).send();
     }
+    if (request.url === '/admin/api/login') {
+      if (origin !== config.adminOrigin) return reply.code(403).send({ error: 'Request not allowed' });
+      return;
+    }
+    if (!auth.get(bearerToken(request.headers.authorization))) {
+      return reply.code(401).send({ error: 'Authentication required' });
+    }
+    if (origin !== config.adminOrigin) return reply.code(403).send({ error: 'Request not allowed' });
   });
+  app.options('/admin/api/*', async (_, reply) => reply.code(204).send());
   app.setErrorHandler<FastifyError>((error, request, reply) => {
     if (error.validation || error.statusCode === 400) return reply.code(400).send({ error: 'Invalid request' });
     if (error.statusCode === 429) return reply.code(429).send({ error: 'Too many requests; try again later' });
@@ -65,16 +77,13 @@ export async function buildApp({ repository, config, logger = false }: {
     config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
     schema: { body: body({ username: string(120), password: { type: 'string', minLength: 1, maxLength: 1024 } }) },
   }, async (request, reply) => {
-    if (request.headers.origin !== config.publicOrigin) return reply.code(403).send({ error: 'Request not allowed' });
     if (!await auth.verify(request.body.username, request.body.password)) return reply.code(401).send({ error: 'Invalid credentials' });
-    auth.delete(request.cookies.session);
-    const session = auth.create();
-    reply.setCookie('session', session.id, cookieOptions);
-    return { csrfToken: session.csrfToken };
+    auth.delete(bearerToken(request.headers.authorization));
+    return { token: auth.create().id };
   });
-  app.get('/admin/api/session', async request => ({ csrfToken: auth.get(request.cookies.session)!.csrfToken }));
+  app.get('/admin/api/session', async () => ({ authenticated: true }));
   app.post('/admin/api/logout', async (request, reply) => {
-    auth.delete(request.cookies.session); reply.clearCookie('session', cookieOptions); return reply.code(204).send();
+    auth.delete(bearerToken(request.headers.authorization)); return reply.code(204).send();
   });
   app.get('/admin/api/apps', async () => ({ apps: await repository.list() }));
   app.post<{ Body: { slug: string; name: string } }>('/admin/api/apps', {
@@ -98,8 +107,5 @@ export async function buildApp({ repository, config, logger = false }: {
     if (!record) return reply.code(404).send({ error: 'Application not found' });
     return { version: record.version, url: record.url };
   });
-  app.get('/', async (_, reply) => reply.redirect('/admin/'));
-  app.get('/admin', async (_, reply) => reply.redirect('/admin/'));
-  await app.register(staticFiles, { root: fileURLToPath(new URL('../public', import.meta.url)), prefix: '/admin/', index: 'index.html' });
   return app;
 }

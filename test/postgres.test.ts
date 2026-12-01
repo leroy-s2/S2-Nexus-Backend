@@ -37,7 +37,8 @@ test('PostgreSQL preserves current data across reconnects and updates atomically
     assert.equal(await repository.update('absent', '1', 'https://files.example/a'), null);
     const password = 'http-smoke-test-password';
     const salt = 'http-smoke-test-salt';
-    const config = { publicOrigin: 'http://127.0.0.1', adminUsername: 'admin',
+    const adminOrigin = 'https://owner.github.io';
+    const config = { publicOrigin: 'http://127.0.0.1', adminOrigin, adminUsername: 'admin',
       adminPasswordHash: `scrypt$${salt}$${scryptSync(password, salt, 64).toString('hex')}`,
       production: false, allowedOrigins: [] };
     const app = await buildApp({ repository, config });
@@ -45,12 +46,17 @@ test('PostgreSQL preserves current data across reconnects and updates atomically
       const address = await app.listen({ host: '127.0.0.1', port: 0 });
       config.publicOrigin = address;
       const login = await fetch(`${address}/admin/api/login`, { method: 'POST',
-        headers: { origin: address, 'content-type': 'application/json' },
+        headers: { origin: adminOrigin, 'content-type': 'application/json' },
         body: JSON.stringify({ username: 'admin', password }) });
       assert.equal(login.status, 200);
-      const csrf = (await login.json() as { csrfToken: string }).csrfToken;
-      const headers = { origin: address, 'content-type': 'application/json',
-        cookie: login.headers.get('set-cookie')!.split(';')[0], 'x-csrf-token': csrf };
+      assert.equal(login.headers.get('set-cookie'), null);
+      const token = (await login.json() as { token: string }).token;
+      const headers = { origin: adminOrigin, 'content-type': 'application/json', authorization: `Bearer ${token}` };
+      const preflight = await fetch(`${address}/admin/api/apps`, { method: 'OPTIONS', headers: {
+        origin: adminOrigin, 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type,authorization',
+      } });
+      assert.equal(preflight.status, 204);
+      assert.equal(preflight.headers.get('access-control-allow-origin'), adminOrigin);
       const created = await fetch(`${address}/admin/api/apps`, { method: 'POST', headers,
         body: JSON.stringify({ slug: 'http-demo', name: 'HTTP Demo' }) });
       assert.equal(created.status, 201);
@@ -60,7 +66,7 @@ test('PostgreSQL preserves current data across reconnects and updates atomically
       assert.deepEqual(await (await fetch(`${address}/api/v1/apps/http-demo/version`)).json(), { version: '4.0' });
       assert.deepEqual(await (await fetch(`${address}/api/v1/apps/http-demo/download`)).json(),
         { version: '4.0', url: 'https://files.example/4.apk' });
-      assert.equal((await fetch(`${address}/admin/`)).status, 200);
+      assert.equal((await fetch(`${address}/admin/`)).status, 404);
     } finally { await app.close(); }
   } finally {
     await pool?.end(); await control.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`); await control.end();

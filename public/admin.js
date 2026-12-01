@@ -1,5 +1,6 @@
 const $ = id => document.getElementById(id);
-let csrfToken;
+let token;
+const apiBaseUrl = window.APP_CONFIG.apiBaseUrl;
 let selectedSlug;
 let active = false;
 
@@ -12,16 +13,16 @@ function showSession(loggedIn) {
   $('apps-panel').hidden = !loggedIn;
   $('logout').hidden = !loggedIn;
   if (!loggedIn) {
-    csrfToken = undefined;
+    token = undefined;
     document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
   }
 }
 async function request(path, method = 'GET', body) {
   const headers = {};
   if (body) headers['Content-Type'] = 'application/json';
-  if (csrfToken && method !== 'GET') headers['X-CSRF-Token'] = csrfToken;
-  const response = await fetch(`/admin/api/${path}`, { method, headers,
-    credentials: 'same-origin', body: body ? JSON.stringify(body) : undefined });
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const response = await fetch(`${apiBaseUrl}/admin/api/${path}`, { method, headers,
+    credentials: 'omit', body: body ? JSON.stringify(body) : undefined });
   if (response.status === 204) return;
   const data = await response.json();
   if (!response.ok) {
@@ -65,7 +66,7 @@ $('login-form').addEventListener('submit', event => {
   event.preventDefault(); void run(async () => {
     const form = new FormData(event.target);
     const result = await request('login', 'POST', Object.fromEntries(form));
-    csrfToken = result.csrfToken; event.target.reset(); showSession(true); await loadApps(); notice('');
+    token = result.token; event.target.reset(); showSession(true); await loadApps(); notice('');
   });
 });
 $('logout').addEventListener('click', () => { void run(async () => {
@@ -85,8 +86,4 @@ $('version-form').addEventListener('submit', event => {
     $('version-dialog').close(); await loadApps(); notice('Current version updated');
   });
 });
-void run(async () => {
-  try { csrfToken = (await request('session')).csrfToken; }
-  catch { showSession(false); return; }
-  showSession(true); await loadApps();
-});
+showSession(false);
