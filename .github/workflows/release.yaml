@@ -7,7 +7,7 @@ on:
 
 # API destination, not the Pages domain. Fill this before publishing.
 env:
-  dominio: '' # Example: https://api.your-domain.com (no trailing slash)
+  dominio: "https://nexus-store.lrydev.me" # Example: https://api.your-domain.com (no trailing slash)
 
 permissions:
   contents: read
@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
-          node-version: '22'
+          node-version: "22"
           cache: npm
       - name: Validate API domain
         run: node --input-type=module -e "import { validateApiOrigin } from './scripts/pages-config.mjs'; validateApiOrigin(process.env.dominio)"
