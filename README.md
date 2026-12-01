@@ -39,6 +39,15 @@ ALLOWED_ORIGINS=https://YOUR-USER.github.io
 
 `ADMIN_ORIGIN` is the administrator website's scheme and host, without `/repository/`. `ALLOWED_ORIGINS` lists exact public catalog origins, comma-separated. Replace these examples with your actual Pages/custom origins. Both frontends may share one origin. Restart the API after changing its private environment configuration.
 
+If the administrator must remain on HTTP, explicitly allow that origin in the API's private `.env`:
+
+```dotenv
+ADMIN_ORIGIN=http://lrydev.me
+ALLOW_HTTP_ADMIN_ORIGIN=true
+```
+
+`PUBLIC_ORIGIN` must still use HTTPS in production. The opt-in changes only the administrator-origin validation; CORS still accepts exactly `ADMIN_ORIGIN`. It does not enable another domain, change the public API URL, or require a new static build. Restart the API after changing these values.
+
 Changing `dominio` requires rebuilding/redeploying the static administrator. Configure the same API origin in the catalog repository's `release.yaml`. GitHub Actions has not been run or deployed by this local change.
 
 ## Administrator workflow and authentication

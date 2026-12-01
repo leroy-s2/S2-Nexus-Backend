@@ -22,7 +22,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   const adminOrigin = env.ADMIN_ORIGIN?.trim() || (production ? required('ADMIN_ORIGIN') : 'http://localhost:5174');
   const parsedAdminOrigin = new URL(adminOrigin);
   if (parsedAdminOrigin.origin !== adminOrigin || !['http:', 'https:'].includes(parsedAdminOrigin.protocol)
-    || (production && parsedAdminOrigin.protocol !== 'https:')) throw new Error('ADMIN_ORIGIN must be an HTTP(S) origin, HTTPS in production');
+    || (production && parsedAdminOrigin.protocol !== 'https:' && env.ALLOW_HTTP_ADMIN_ORIGIN !== 'true')) {
+    throw new Error('ADMIN_ORIGIN must be an HTTP(S) origin; production HTTP requires ALLOW_HTTP_ADMIN_ORIGIN=true');
+  }
   const adminPasswordHash = required('ADMIN_PASSWORD_HASH');
   if (!/^scrypt\$[a-f0-9]{32}\$[a-f0-9]{128}$/.test(adminPasswordHash)) throw new Error('Generate ADMIN_PASSWORD_HASH with npm run password');
   const port = Number(env.PORT ?? 3000);
